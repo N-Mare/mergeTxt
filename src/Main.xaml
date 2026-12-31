@@ -192,6 +192,8 @@
           <TextBlock Text="运行" FontSize="15"/>
         </StackPanel>
       </Button>
+      <Button x:Name="Cancel" DockPanel.Dock="Right" Content="取消" Width="88" Height="44"
+              Margin="0,0,10,0" Visibility="Collapsed" IsEnabled="False" AutomationProperties.Name="取消当前操作"/>
       <StackPanel VerticalAlignment="Center" Margin="0,0,8,0">
         <TextBlock x:Name="Status" Text="运行时选择保存位置，输出编码为 UTF-8。" Foreground="{StaticResource Muted}" FontSize="13" TextWrapping="Wrap"/>
         <Button x:Name="Reveal" Style="{StaticResource Link}" HorizontalAlignment="Left" Margin="-6,0,0,-3" Visibility="Collapsed">

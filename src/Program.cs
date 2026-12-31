@@ -22,11 +22,14 @@ namespace MergeTxt
     internal sealed class Program
     {
         private readonly Window window;
-        private readonly Button choose, run, refresh, reveal;
+        private readonly Button choose, run, refresh, reveal, cancel;
         private readonly TextBlock status, sample;
         private readonly ListBox list;
         private readonly Merger merger;
-        private readonly CancellationTokenSource closing = new CancellationTokenSource();
+        private readonly Func<Window, string> pick;
+        private readonly Func<SaveFileDialog, bool> save;
+        private CancellationTokenSource operation;
+        private bool closing, committing;
         private string folder, result;
         private bool busy, hasFiles;
 
@@ -53,15 +56,17 @@ namespace MergeTxt
             return (T)window.FindName(name);
         }
 
-        internal Program(Window view)
+        internal Program(Window view, Func<Window, string> pick = null, Func<SaveFileDialog, bool> save = null)
         {
             window = view;
+            this.pick = pick ?? FolderPicker.Show;
+            this.save = save ?? (dialog => dialog.ShowDialog(window) == true);
             window.Icon = (ImageSource)window.FindResource("Badge");
             string local = Environment.GetEnvironmentVariable("LOCALAPPDATA");
             if (string.IsNullOrEmpty(local) || !Path.IsPathRooted(local))
                 local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
             string history = Path.Combine(local, "MergeTxt", "outputs");
-            merger = new Merger(new OutputHistory(history));
+            merger = new Merger(new OutputHistory(history, SaveProgress));
             choose = Find<Button>("Choose");
             run = Find<Button>("Run");
             refresh = Find<Button>("Refresh");
@@ -69,6 +74,8 @@ namespace MergeTxt
             status = Find<TextBlock>("Status");
             sample = Find<TextBlock>("Sample");
             list = Find<ListBox>("Files");
+            cancel = Find<Button>("Cancel");
+            cancel.Click += (s, e) => CancelOperation();
             choose.Click += PickFolder;
             refresh.Click += async (s, e) => await ProcessFolder(false);
             run.Click += async (s, e) => await ProcessFolder(true);
@@ -82,7 +89,8 @@ namespace MergeTxt
             {
                 if (!busy) return;
                 e.Cancel = true;
-                closing.Cancel();
+                closing = true;
+                CancelOperation();
             };
             window.ContentRendered += (s, e) => choose.Focus();
         }
@@ -91,8 +99,13 @@ namespace MergeTxt
         {
             try
             {
-                string selected = FolderPicker.Show(window);
+                string selected = pick(window);
                 if (selected == null) return;
+                if (!string.Equals(folder, selected, StringComparison.OrdinalIgnoreCase))
+                {
+                    ShowList(new Batch(), false);
+                    Find<TextBlock>("EmptyText").Text = "请刷新以读取文件列表";
+                }
                 folder = selected;
                 var box = Find<TextBox>("Folder");
                 Find<TextBlock>("Placeholder").Visibility = Visibility.Collapsed;
@@ -120,9 +133,33 @@ namespace MergeTxt
             MessageBox.Show(window, ex.GetBaseException().Message, window.Title, MessageBoxButton.OK, MessageBoxImage.Warning);
         }
 
+        private void CancelOperation()
+        {
+            if (operation == null || committing || operation.IsCancellationRequested) return;
+            cancel.IsEnabled = false;
+            status.Text = "正在取消…";
+            operation.Cancel();
+        }
+
+        private void SaveProgress(SaveStep step)
+        {
+            if (step != SaveStep.Committing) return;
+            // Synchronize with the UI before the final token check and filesystem call.
+            window.Dispatcher.Invoke(() =>
+            {
+                if (operation.IsCancellationRequested) return;
+                committing = true;
+                cancel.IsEnabled = false;
+                status.Text = "正在保存结果…";
+            });
+        }
+
         private void SetBusy(bool value)
         {
             busy = value;
+            committing = false;
+            cancel.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
+            cancel.IsEnabled = value;
             choose.IsEnabled = refresh.IsEnabled = !value;
             run.IsEnabled = !value && hasFiles;
             Find<ProgressBar>("Progress").Visibility = value ? Visibility.Visible : Visibility.Collapsed;
@@ -204,11 +241,12 @@ namespace MergeTxt
         private async Task ProcessFolder(bool write)
         {
             if (busy || folder == null) return;
+            operation = new CancellationTokenSource();
             SetBusy(true);
             reveal.Visibility = Visibility.Collapsed;
             status.Foreground = (Brush)window.FindResource("Muted");
             status.Text = "正在读取文件列表…";
-            var token = closing.Token;
+            var token = operation.Token;
             bool scanned = false;
             try
             {
@@ -223,11 +261,20 @@ namespace MergeTxt
                 Destination destination;
                 while (true)
                 {
-                    if (dialog.ShowDialog(window) != true) return;
+                    cancel.IsEnabled = false;
+                    status.Text = "请选择保存位置。";
+                    if (!save(dialog))
+                    {
+                        status.Text = "已取消保存，未写入结果。";
+                        return;
+                    }
+                    cancel.IsEnabled = true;
+                    status.Text = "正在检查保存位置…";
                     string target = dialog.FileName;
                     try { destination = await Task.Run(() => merger.CheckDestination(target, token)); }
                     catch (IOException ex) { token.ThrowIfCancellationRequested(); ShowError(ex); continue; }
                     token.ThrowIfCancellationRequested();
+                    cancel.IsEnabled = false;
                     if (!destination.Replace || MessageBox.Show(window, "要替换之前的合并结果吗？\n\n" + target, window.Title,
                         MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes)
                     {
@@ -236,11 +283,13 @@ namespace MergeTxt
                     }
                 }
 
+                cancel.IsEnabled = true;
                 status.Text = "正在合并 " + batch.Files.Count + " 个文件…";
                 using (var pending = await Task.Run(() => merger.Prepare(batch, destination, token)))
                 {
                     ShowList(batch, true);
                     token.ThrowIfCancellationRequested();
+                    cancel.IsEnabled = false;
                     bool partialApproved = pending.RequiresConfirmation && ConfirmPartialReplacement(batch);
                     if (pending.RequiresConfirmation && !partialApproved)
                     {
@@ -248,6 +297,8 @@ namespace MergeTxt
                         status.Text = "已保留原文件，未保存本次结果。跳过 " + batch.Skipped + " 个文件，问题文件已置顶。";
                         return;
                     }
+                    cancel.IsEnabled = true;
+                    status.Text = "正在校验结果…";
                     await Task.Run(() => pending.Commit(token, partialApproved));
                 }
                 status.Text = string.Format("成功合并 {0} 个文件，跳过 {1} 个。", batch.Written, batch.Skipped);
@@ -265,7 +316,10 @@ namespace MergeTxt
                     MessageBox.Show(window, "合并结果已保存，但未能记录文件信息。下次合并前，请将结果移出源文件夹。",
                         window.Title, MessageBoxButton.OK, MessageBoxImage.Warning);
             }
-            catch (OperationCanceledException) { }
+            catch (OperationCanceledException)
+            {
+                status.Text = scanned ? "已取消合并，未保存本次结果。" : "已取消扫描，可刷新后重试。";
+            }
             catch (Exception ex)
             {
                 if (!scanned)
@@ -278,8 +332,10 @@ namespace MergeTxt
             }
             finally
             {
+                operation.Dispose();
+                operation = null;
                 SetBusy(false);
-                if (closing.IsCancellationRequested) window.Close();
+                if (closing) window.Close();
             }
         }
     }

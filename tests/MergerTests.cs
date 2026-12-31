@@ -32,6 +32,7 @@ internal static class MergerTests
             pending.Commit(token);
     }
 
+    [STAThread]
     private static int Main(string[] args)
     {
         if (args.Length != 0)
@@ -51,6 +52,7 @@ internal static class MergerTests
             ChangedDestination(root);
             OutputFailures(root);
             LargeFile(root);
+            WindowTests.Run(root, Check);
             if (Environment.GetEnvironmentVariable("MERGETXT_BENCHMARK") == "1")
             {
                 Benchmark(root, "small", 1000, 1);
@@ -286,6 +288,19 @@ internal static class MergerTests
         throw new Exception(reason);
     }
 
+    private sealed class InterruptingStream : FileStream
+    {
+        private readonly CancellationTokenSource source;
+        public InterruptingStream(string path, CancellationTokenSource source)
+            : base(path, FileMode.CreateNew, FileAccess.Write, FileShare.None) { this.source = source; }
+
+        public override void Write(byte[] bytes, int offset, int count)
+        {
+            base.Write(bytes, offset, count);
+            if (Position >= 65536) source.Cancel();
+        }
+    }
+
     private static void Cancellation(string root)
     {
         string folder = Directory.CreateDirectory(Path.Combine(root, "cancel-steps")).FullName;
@@ -299,6 +314,15 @@ internal static class MergerTests
         var destination = merger.CheckDestination(output);
         var old = File.ReadAllBytes(output);
         File.WriteAllText(input, new string('a', 200000));
+        using (var cancel = new CancellationTokenSource())
+        {
+            var worker = new Merger(history, path => new InterruptingStream(path, cancel));
+            var batch = worker.Scan(folder, Token);
+            ExpectCancellation(() => { using (worker.Prepare(batch, destination, cancel.Token)) { } },
+                "Cancel inside the first input");
+            Check(batch.Written == 0 && File.ReadAllBytes(output).SequenceEqual(old) && history.IsUnchanged(output) &&
+                Directory.GetFiles(root, ".merge-*.tmp").Length == 0, "Mid-file cancellation protects result and history");
+        }
         foreach (SaveStep phase in new[] { SaveStep.Hashing, SaveStep.Committing })
         using (var cancel = new CancellationTokenSource())
         {
