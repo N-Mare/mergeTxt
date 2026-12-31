@@ -2,11 +2,11 @@
 
 将同一文件夹里的 TXT 文件按文件名自然排序，合并为一份带章节分隔线的 UTF-8 文本。程序在 Windows 本地处理文件。
 
-本分支为 **v1.1.0 本地候选版**，尚未正式发布。构建后双击 `artifacts\v1.1.0\MergeTxt.exe` 体验，根目录的旧程序保持原样。
-
-**[下载 v1.0.1 Windows 正式包](https://github.com/N-Mare/mergeTxt/releases/download/v1.0.1/MergeTxt-v1.0.1-windows.zip)** · [发布页与校验值](https://github.com/N-Mare/mergeTxt/releases/tag/v1.0.1)
+**[下载 v1.1.0 Windows 便携包](https://github.com/N-Mare/mergeTxt/releases/download/v1.1.0/MergeTxt-v1.1.0-windows.zip)** · [发布页与校验值](https://github.com/N-Mare/mergeTxt/releases/tag/v1.1.0)
 
 解压后双击 **MergeTxt.exe**。需要 .NET Framework 4.8 或兼容的更高版本，无需安装本应用。程序未做代码签名，请从发布页下载并核对校验值。
+
+v1.1.0 新增独立取消按钮、百分比进度和实时统计。发现历史记录异常时，程序会停止扫描并提示如何恢复。升级无需迁移历史记录。若需回退，请关闭新版并运行保留的 [v1.0.1](https://github.com/N-Mare/mergeTxt/releases/tag/v1.0.1)。
 
 [使用说明](docs/使用说明.txt) · [更新日志](CHANGELOG.md) · [验收报告](docs/验收报告.md)
 

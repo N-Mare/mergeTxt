@@ -1,10 +1,15 @@
-TXT 合并助手 v1.1.0 本地候选版
-Windows 便携版，尚未正式发布
+TXT 合并助手 v1.1.0
+Windows 便携版
 
 一、准备
 
-需要 .NET Framework 4.8 或兼容的更高版本。双击 artifacts\v1.1.0\MergeTxt.exe。
-根目录的原版 EXE 和 v1.0.1 正式包均保留。候选程序未做代码签名。
+需要 .NET Framework 4.8 或兼容的更高版本。解压整个压缩包，双击 MergeTxt.exe。
+程序未做代码签名。请从发布页下载，并在下载目录的 PowerShell 中运行以下命令，
+将返回的 SHA-256 与发布页提供的压缩包校验值核对。
+
+Get-FileHash .\MergeTxt-v1.1.0-windows.zip -Algorithm SHA256
+
+https://github.com/N-Mare/mergeTxt/releases/tag/v1.1.0
 
 二、合并文件
 
@@ -57,7 +62,7 @@ Windows 便携版，尚未正式发布
 关闭旧版，保留原 EXE 和重要结果备份，再在新目录运行本版。
 v1.1.0 与 v1.0.0、v1.0.1 使用相同的历史记录格式，无需迁移。
 若要回退，关闭新版并运行保留的旧版。v1.0.1 不含本次新增的进度与历史异常提示。
-移除时关闭程序，删除候选应用文件即可，用户的原始文本和结果另行保留。
+移除时关闭程序，删除解压出的应用文件即可。请保留原始文本、合并结果和历史记录。
 
 程序只在本地处理文件。历史记录位于 %LOCALAPPDATA%\MergeTxt\outputs，
 保存路径和内容的摘要，不包含正文。编辑、移动或重命名结果、删除记录，
