@@ -1,0 +1,11 @@
+# Local workspaces, builds and delivery copies
+/.work/
+/artifacts/
+/release/
+/MergeTxt.exe
+*.tmp
+*.user
+*.suo
+.vs/
+bin/
+obj/

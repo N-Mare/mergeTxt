@@ -1,0 +1,286 @@
+using System;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Markup;
+using System.Windows.Media;
+using Microsoft.Win32;
+
+[assembly: AssemblyTitle("TXT 合并助手")]
+[assembly: AssemblyProduct("TXT 合并助手")]
+[assembly: AssemblyVersion("1.0.1.0")]
+
+namespace MergeTxt
+{
+    internal sealed class Program
+    {
+        private readonly Window window;
+        private readonly Button choose, run, refresh, reveal;
+        private readonly TextBlock status, sample;
+        private readonly ListBox list;
+        private readonly Merger merger;
+        private readonly CancellationTokenSource closing = new CancellationTokenSource();
+        private string folder, result;
+        private bool busy, hasFiles;
+
+        [STAThread]
+        private static void Main()
+        {
+            try
+            {
+                var app = new Application();
+                using (Stream xaml = Assembly.GetExecutingAssembly().GetManifestResourceStream("Main.xaml"))
+                {
+                    var ui = new Program((Window)XamlReader.Load(xaml));
+                    app.Run(ui.window);
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(ex.GetBaseException().Message, "TXT 合并助手", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+
+        private T Find<T>(string name) where T : FrameworkElement
+        {
+            return (T)window.FindName(name);
+        }
+
+        internal Program(Window view)
+        {
+            window = view;
+            window.Icon = (ImageSource)window.FindResource("Badge");
+            string local = Environment.GetEnvironmentVariable("LOCALAPPDATA");
+            if (string.IsNullOrEmpty(local) || !Path.IsPathRooted(local))
+                local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            string history = Path.Combine(local, "MergeTxt", "outputs");
+            merger = new Merger(new OutputHistory(history));
+            choose = Find<Button>("Choose");
+            run = Find<Button>("Run");
+            refresh = Find<Button>("Refresh");
+            reveal = Find<Button>("Reveal");
+            status = Find<TextBlock>("Status");
+            sample = Find<TextBlock>("Sample");
+            list = Find<ListBox>("Files");
+            choose.Click += PickFolder;
+            refresh.Click += async (s, e) => await ProcessFolder(false);
+            run.Click += async (s, e) => await ProcessFolder(true);
+            reveal.Click += RevealOutput;
+            list.SelectionChanged += (s, e) => Preview(list.SelectedItem as Entry);
+            window.KeyDown += async (s, e) =>
+            {
+                if (e.Key == Key.F5 && !busy && folder != null) await ProcessFolder(false);
+            };
+            window.Closing += (s, e) =>
+            {
+                if (!busy) return;
+                e.Cancel = true;
+                closing.Cancel();
+            };
+            window.ContentRendered += (s, e) => choose.Focus();
+        }
+
+        private async void PickFolder(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                string selected = FolderPicker.Show(window);
+                if (selected == null) return;
+                folder = selected;
+                var box = Find<TextBox>("Folder");
+                Find<TextBlock>("Placeholder").Visibility = Visibility.Collapsed;
+                box.Text = folder;
+                box.CaretIndex = folder.Length;
+                box.ScrollToEnd();
+                refresh.Visibility = Visibility.Visible;
+                await ProcessFolder(false);
+            }
+            catch (Exception ex) { ShowError(ex); }
+        }
+
+        private void RevealOutput(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                Process.Start(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"),
+                    "/select,\"" + result + "\"");
+            }
+            catch (Exception ex) { ShowError(ex); }
+        }
+
+        private void ShowError(Exception ex)
+        {
+            MessageBox.Show(window, ex.GetBaseException().Message, window.Title, MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+
+        private void SetBusy(bool value)
+        {
+            busy = value;
+            choose.IsEnabled = refresh.IsEnabled = !value;
+            run.IsEnabled = !value && hasFiles;
+            Find<ProgressBar>("Progress").Visibility = value ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        private void Preview(Entry entry)
+        {
+            if (entry != null && !entry.Failed)
+                sample.Text = Merger.Header(entry.Number, entry.Name);
+        }
+
+        private void ShowList(Batch batch, bool finished)
+        {
+            hasFiles = batch.Files.Count > 0;
+            Find<TextBlock>("ListTitle").Text = finished ? "合并明细" : "合并顺序";
+            Find<TextBlock>("Count").Text = batch.Files.Count.ToString();
+            Find<TextBlock>("Scope").Text = batch.Previous == 0 ? "仅当前文件夹" :
+                "仅当前文件夹 · 已排除 " + batch.Previous + " 个旧结果";
+            Find<StackPanel>("Empty").Visibility = hasFiles ? Visibility.Collapsed : Visibility.Visible;
+            Find<TextBlock>("EmptyText").Text = batch.Previous > 0 ? "除旧结果外，没有找到其他 TXT 文件" : "当前文件夹中没有 TXT 文件";
+            list.Visibility = hasFiles ? Visibility.Visible : Visibility.Collapsed;
+            // Take a snapshot for the preview. The worker updates the original entries.
+            var rows = finished ? batch.Files.OrderByDescending(f => f.Failed).ToList()
+                                : batch.Files.Select(f => new Entry(f.PathName, f.Number)).ToList();
+            list.ItemsSource = rows;
+            if (hasFiles) list.ScrollIntoView(rows[0]);
+            sample.Text = Merger.Header(1, "第1章.txt");
+            Preview(rows.FirstOrDefault(f => !f.Failed));
+        }
+
+        private SaveFileDialog SaveDialog()
+        {
+            return new SaveFileDialog
+            {
+                Title = "保存合并后的 TXT 文件",
+                InitialDirectory = folder,
+                FileName = "合并结果.txt",
+                DefaultExt = ".txt",
+                Filter = "文本文档 (*.txt)|*.txt",
+                AddExtension = true,
+                CheckPathExists = true,
+                OverwritePrompt = false,
+                RestoreDirectory = true
+            };
+        }
+
+        private bool ConfirmPartialReplacement(Batch batch)
+        {
+            var dialog = new Window
+            {
+                Owner = window, Title = "部分文件合并失败", Width = 448,
+                SizeToContent = SizeToContent.Height, ResizeMode = ResizeMode.NoResize,
+                WindowStartupLocation = WindowStartupLocation.CenterOwner,
+                ShowInTaskbar = false, FontFamily = window.FontFamily, FontSize = 14
+            };
+            var content = new StackPanel { Margin = new Thickness(22) };
+            content.Children.Add(new TextBlock
+            {
+                TextWrapping = TextWrapping.Wrap,
+                Text = string.Format("本次共处理 {0} 个文件，成功 {1} 个，跳过 {2} 个。\n\n" +
+                    "继续保存将用不完整的合并结果替换以下文件。\n{3}",
+                    batch.Files.Count, batch.Written, batch.Skipped, result)
+            });
+            var actions = new StackPanel { Orientation = Orientation.Horizontal,
+                HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 20, 0, 0) };
+            var keep = new Button { Content = "保留原文件", IsDefault = true, IsCancel = true,
+                MinWidth = 112, Height = 36 };
+            var replace = new Button { Content = "继续替换", MinWidth = 112, Height = 36,
+                Margin = new Thickness(10, 0, 0, 0) };
+            replace.Click += (s, e) => dialog.DialogResult = true;
+            actions.Children.Add(keep);
+            actions.Children.Add(replace);
+            content.Children.Add(actions);
+            dialog.Content = content;
+            dialog.ContentRendered += (s, e) => keep.Focus();
+            return dialog.ShowDialog() == true;
+        }
+
+        private async Task ProcessFolder(bool write)
+        {
+            if (busy || folder == null) return;
+            SetBusy(true);
+            reveal.Visibility = Visibility.Collapsed;
+            status.Foreground = (Brush)window.FindResource("Muted");
+            status.Text = "正在读取文件列表…";
+            var token = closing.Token;
+            bool scanned = false;
+            try
+            {
+                Batch batch = await Task.Run(() => merger.Scan(folder, token));
+                token.ThrowIfCancellationRequested();
+                ShowList(batch, false);
+                scanned = true;
+                status.Text = hasFiles ? "运行时选择保存位置，输出编码为 UTF-8。" : "可选择其他文件夹，或添加 TXT 文件后刷新。";
+                if (!hasFiles || !write) return;
+
+                var dialog = SaveDialog();
+                Destination destination;
+                while (true)
+                {
+                    if (dialog.ShowDialog(window) != true) return;
+                    string target = dialog.FileName;
+                    try { destination = await Task.Run(() => merger.CheckDestination(target, token)); }
+                    catch (IOException ex) { token.ThrowIfCancellationRequested(); ShowError(ex); continue; }
+                    token.ThrowIfCancellationRequested();
+                    if (!destination.Replace || MessageBox.Show(window, "要替换之前的合并结果吗？\n\n" + target, window.Title,
+                        MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes)
+                    {
+                        result = target;
+                        break;
+                    }
+                }
+
+                status.Text = "正在合并 " + batch.Files.Count + " 个文件…";
+                using (var pending = await Task.Run(() => merger.Prepare(batch, destination, token)))
+                {
+                    ShowList(batch, true);
+                    token.ThrowIfCancellationRequested();
+                    bool partialApproved = pending.RequiresConfirmation && ConfirmPartialReplacement(batch);
+                    if (pending.RequiresConfirmation && !partialApproved)
+                    {
+                        status.Foreground = Brushes.SaddleBrown;
+                        status.Text = "已保留原文件，未保存本次结果。跳过 " + batch.Skipped + " 个文件，问题文件已置顶。";
+                        return;
+                    }
+                    await Task.Run(() => pending.Commit(token, partialApproved));
+                }
+                status.Text = string.Format("成功合并 {0} 个文件，跳过 {1} 个。", batch.Written, batch.Skipped);
+                status.Foreground = batch.Skipped > 0 ? Brushes.SaddleBrown : (Brush)window.FindResource("Green");
+                if (batch.Written == 0)
+                {
+                    status.Text = "全部 " + batch.Skipped + " 个文件均已跳过，未写入结果。";
+                    return;
+                }
+                if (batch.Skipped > 0) status.Text += " 问题文件已置顶。";
+                Find<TextBlock>("Result").Text = "打开所在文件夹 · " + Path.GetFileName(result);
+                reveal.ToolTip = result;
+                reveal.Visibility = Visibility.Visible;
+                if (!batch.HistorySaved)
+                    MessageBox.Show(window, "合并结果已保存，但未能记录文件信息。下次合并前，请将结果移出源文件夹。",
+                        window.Title, MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception ex)
+            {
+                if (!scanned)
+                {
+                    ShowList(new Batch(), false);
+                    Find<TextBlock>("EmptyText").Text = "无法读取文件夹，请重新选择";
+                }
+                status.Text = "操作未完成，请检查文件路径和访问权限。";
+                ShowError(ex);
+            }
+            finally
+            {
+                SetBusy(false);
+                if (closing.IsCancellationRequested) window.Close();
+            }
+        }
+    }
+}
