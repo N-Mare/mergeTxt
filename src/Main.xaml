@@ -176,31 +176,35 @@
         </Border>
       </Grid>
     </Border>
-    <DockPanel Grid.Row="3" Margin="0,18,0,0">
-      <Button x:Name="Run" DockPanel.Dock="Right" Background="{StaticResource Green}"
-              BorderBrush="{StaticResource Green}" IsEnabled="False" Width="136" Height="44" AutomationProperties.Name="运行">
-        <Button.Style>
-          <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
-            <Setter Property="Foreground" Value="White"/>
-            <Style.Triggers>
-              <Trigger Property="IsEnabled" Value="False"><Setter Property="Foreground" Value="#758584"/></Trigger>
-            </Style.Triggers>
-          </Style>
-        </Button.Style>
-        <StackPanel Orientation="Horizontal">
-          <Path Data="M1,1 L12,8 L1,15Z" Fill="{Binding Foreground, ElementName=Run}" VerticalAlignment="Center" Margin="0,1,9,0"/>
-          <TextBlock Text="运行" FontSize="15"/>
-        </StackPanel>
-      </Button>
-      <Button x:Name="Cancel" DockPanel.Dock="Right" Content="取消" Width="88" Height="44"
-              Margin="0,0,10,0" Visibility="Collapsed" IsEnabled="False" AutomationProperties.Name="取消当前操作"/>
-      <StackPanel VerticalAlignment="Center" Margin="0,0,8,0">
-        <TextBlock x:Name="Status" Text="运行时选择保存位置，输出编码为 UTF-8。" Foreground="{StaticResource Muted}" FontSize="13" TextWrapping="Wrap"/>
-        <Button x:Name="Reveal" Style="{StaticResource Link}" HorizontalAlignment="Left" Margin="-6,0,0,-3" Visibility="Collapsed">
-          <TextBlock x:Name="Result" MaxWidth="345" TextTrimming="CharacterEllipsis"/>
+    <StackPanel Grid.Row="3" Margin="0,14,0,0">
+      <TextBlock x:Name="Counts" FontSize="13" Foreground="{StaticResource Muted}" Visibility="Collapsed"
+                 Margin="0,0,0,7" TextWrapping="Wrap"/>
+      <DockPanel>
+        <Button x:Name="Run" DockPanel.Dock="Right" Background="{StaticResource Green}"
+                BorderBrush="{StaticResource Green}" IsEnabled="False" Width="136" Height="44" AutomationProperties.Name="运行">
+          <Button.Style>
+            <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+              <Setter Property="Foreground" Value="White"/>
+              <Style.Triggers>
+                <Trigger Property="IsEnabled" Value="False"><Setter Property="Foreground" Value="#758584"/></Trigger>
+              </Style.Triggers>
+            </Style>
+          </Button.Style>
+          <StackPanel Orientation="Horizontal">
+            <Path Data="M1,1 L12,8 L1,15Z" Fill="{Binding Foreground, ElementName=Run}" VerticalAlignment="Center" Margin="0,1,9,0"/>
+            <TextBlock Text="运行" FontSize="15"/>
+          </StackPanel>
         </Button>
-        <ProgressBar x:Name="Progress" Height="3" Margin="0,9,16,0" Visibility="Collapsed" IsIndeterminate="True" Foreground="{StaticResource Green}"/>
-      </StackPanel>
-    </DockPanel>
+        <Button x:Name="Cancel" DockPanel.Dock="Right" Content="取消" Width="88" Height="44"
+                Margin="0,0,10,0" Visibility="Collapsed" IsEnabled="False" AutomationProperties.Name="取消当前操作"/>
+        <StackPanel VerticalAlignment="Center" Margin="0,0,8,0">
+          <TextBlock x:Name="Status" Text="运行时选择保存位置，输出编码为 UTF-8。" Foreground="{StaticResource Muted}" FontSize="13" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+          <Button x:Name="Reveal" Style="{StaticResource Link}" HorizontalAlignment="Left" Margin="-6,0,0,-3" Visibility="Collapsed">
+            <TextBlock x:Name="Result" MaxWidth="345" TextTrimming="CharacterEllipsis"/>
+          </Button>
+          <ProgressBar x:Name="Progress" Height="3" Margin="0,9,16,0" Visibility="Collapsed" IsIndeterminate="True" Foreground="{StaticResource Green}"/>
+        </StackPanel>
+      </DockPanel>
+    </StackPanel>
   </Grid>
 </Window>

@@ -47,6 +47,7 @@ internal static class MergerTests
             Run(root);
             PartialReplacement(root);
             Cancellation(root);
+            ProgressCounts(root);
             ConcurrentSave(false);
             ConcurrentSave(true);
             ChangedDestination(root);
@@ -340,8 +341,9 @@ internal static class MergerTests
             File.WriteAllText(Path.Combine(folder, "second.txt"), "second");
             var batch = merger.Scan(folder, Token);
             ExpectCancellation(() => {
-                using (merger.Prepare(batch, destination, cancel.Token, n => cancel.Cancel())) { }
+                using (merger.Prepare(batch, destination, cancel.Token, p => { if (p.ProcessedFiles == 1) cancel.Cancel(); })) { }
             }, "Cancel after the first valid input");
+            Check(batch.Written == 1 && batch.Skipped == 0, "Untouched files are not skipped on cancel");
             Check(batch.Written == 1 && File.ReadAllBytes(output).SequenceEqual(old) &&
                 Directory.GetFiles(root, ".merge-*.tmp").Length == 0, "Stop before the next input and remove partial data");
         }
@@ -361,6 +363,47 @@ internal static class MergerTests
             Check(!File.Exists(fresh) && Directory.GetFiles(root, ".merge-*.tmp").Length == 0,
                 "Cancelled creation leaves no result or temporary file");
         }
+    }
+
+    private static void ProgressCounts(string root)
+    {
+        string folder = Directory.CreateDirectory(Path.Combine(root, "counts")).FullName;
+        for (int i = 1; i <= 100; i++)
+            File.WriteAllBytes(Path.Combine(folder, i + ".txt"), i == 31 || i == 65 ? new byte[] { 0 } :
+                Encoding.GetEncoding(54936).GetBytes("中文"));
+        var merger = new Merger(new OutputHistory(Path.Combine(root, "counts-history")));
+        var target = merger.CheckDestination(Path.Combine(root, "counts.txt"));
+        var batch = merger.Scan(folder, Token);
+        var events = new System.Collections.Generic.List<MergeProgress>();
+        using (var stop = new CancellationTokenSource())
+        {
+            ExpectCancellation(() => {
+                using (merger.Prepare(batch, target, stop.Token, p => {
+                    events.Add(p);
+                    if (p.ProcessedFiles == 67) stop.Cancel();
+                }, 1)) { }
+            }, "Stop after 67 files");
+        }
+        Check(events.Count == 68 && events.All(p => p.TotalFiles == 100 && p.OperationId == 1) &&
+            events[0].ProcessedFiles == 0 && events[0].RemainingFiles == 100 && events[0].CurrentFileName == "1.txt",
+            "100 files start at zero and show the current name");
+        Check(events[30].SucceededFiles == 30 && events[30].SkippedFiles == 0 && events[30].RemainingFiles == 70,
+            "30 processed, 30 successful, 70 remaining");
+        var last = events.Last();
+        Check(last.SucceededFiles == 65 && last.SkippedFiles == 2 && last.RemainingFiles == 33 &&
+            batch.Written == 65 && batch.Skipped == 2, "Cancelled counts 67/100, 65 successful, 2 skipped, 33 left");
+        events.Clear();
+        batch = merger.Scan(folder, Token);
+        using (merger.Prepare(batch, target, Token, events.Add, 2)) { }
+        last = events.Last();
+        Check(events[0].ProcessedFiles == 0 && events[0].OperationId == 2 && last.SucceededFiles == 98 &&
+            last.RemainingFiles == 0 && last.SkippedFiles == 2 && batch.Files.Count(f => f.Failed) == 2,
+            "Retry resets counts and counts each GB18030 retry once");
+        foreach (var path in Directory.GetFiles(folder)) File.WriteAllBytes(path, new byte[] { 0 });
+        batch = merger.Scan(folder, Token);
+        using (merger.Prepare(batch, target, Token, p => last = p)) { }
+        Check(last.ProcessedFiles == 100 && last.SucceededFiles == 0 && last.SkippedFiles == 100 &&
+            last.RemainingFiles == 0 && !File.Exists(target.PathName), "All 100 failed with zero remaining");
     }
 
     private static void PartialReplacement(string root)

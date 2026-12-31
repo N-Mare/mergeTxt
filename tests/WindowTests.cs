@@ -48,6 +48,8 @@ internal static class WindowTests
             var run = (Button)view.FindName("Run");
             var status = (TextBlock)view.FindName("Status");
             var list = (ListBox)view.FindName("Files");
+            var counts = (TextBlock)view.FindName("Counts");
+            check(counts != null, "Progress shows file counts");
             // Observe transitions synchronously, even if the worker completes before the next dispatcher turn.
             bool stopScan = true, stopMerge = false, sawCommit = false, closeScan = false;
             int attempts = 0;
@@ -84,6 +86,7 @@ internal static class WindowTests
             {
                 Click(run);
                 WaitFor(() => choose.IsEnabled);
+                check(counts.Text.Contains("0/1") && counts.Text.Contains("剩余 1"), "Cancelled counts " + i);
                 check(run.IsEnabled && list.Items.Count == 1 && status.Text.Contains("已取消合并") &&
                     !File.Exists(output) && Directory.GetFiles(root, ".merge-*.tmp").Length == 0,
                     "Cancel preserves preview, removes temp and allows retry " + i);
@@ -91,6 +94,8 @@ internal static class WindowTests
             stopMerge = false;
             Click(run);
             WaitFor(() => choose.IsEnabled);
+            check(counts.Text.Contains("1/1") && counts.Text.Contains("成功 1") && counts.Text.Contains("剩余 0"),
+                "Final window counts");
             check(sawCommit && attempts == 10, "Final commit disables and ignores cancel");
             check(run.IsEnabled && File.Exists(output) && status.Text.Contains("成功合并") &&
                 cancel.Visibility == Visibility.Collapsed, "Retry saves after ten cancellations");

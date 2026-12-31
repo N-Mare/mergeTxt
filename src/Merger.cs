@@ -32,7 +32,7 @@ namespace MergeTxt
         public int Previous;
         public int Written;
         public bool HistorySaved;
-        public int Skipped { get { return Files.Count - Written; } }
+        public int Skipped;
     }
 
     // Owns exactly one temporary file until the caller publishes or discards it.
@@ -149,7 +149,7 @@ namespace MergeTxt
         }
 
         public PendingMerge Prepare(Batch batch, Destination target, CancellationToken token,
-            Action<int> onWritten = null)
+            Action<MergeProgress> report = null, int operationId = 0)
         {
             token.ThrowIfCancellationRequested();
             string output = target.PathName;
@@ -168,22 +168,26 @@ namespace MergeTxt
                     foreach (Entry file in batch.Files)
                     {
                         token.ThrowIfCancellationRequested();
+                        if (report != null) report(new MergeProgress(operationId, batch, file.Name));
+                        token.ThrowIfCancellationRequested();
                         long start = dest.Position;
                         file.Number = batch.Written + 1;
                         try
                         {
                             gap = Append(file, dest, gap, buffer, token);
                             batch.Written++;
-                            if (onWritten != null) onWritten(batch.Written);
                         }
                         catch (SourceProblem ex)
                         {
                             Rewind(dest, start);
+                            batch.Skipped++;
                             file.Error = ex.Message;
                             file.Number = 0;
                         }
                     }
                 }
+                token.ThrowIfCancellationRequested();
+                if (report != null) report(new MergeProgress(operationId, batch, null));
                 token.ThrowIfCancellationRequested();
                 var pending = new PendingMerge(history, target, batch, temp);
                 created = false; // ownership transferred to pending

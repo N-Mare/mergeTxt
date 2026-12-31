@@ -23,7 +23,8 @@ namespace MergeTxt
     {
         private readonly Window window;
         private readonly Button choose, run, refresh, reveal, cancel;
-        private readonly TextBlock status, sample;
+        private readonly TextBlock status, sample, counts;
+        private int operationId;
         private readonly ListBox list;
         private readonly Merger merger;
         private readonly Func<Window, string> pick;
@@ -72,6 +73,7 @@ namespace MergeTxt
             refresh = Find<Button>("Refresh");
             reveal = Find<Button>("Reveal");
             status = Find<TextBlock>("Status");
+            counts = Find<TextBlock>("Counts");
             sample = Find<TextBlock>("Sample");
             list = Find<ListBox>("Files");
             cancel = Find<Button>("Cancel");
@@ -139,6 +141,17 @@ namespace MergeTxt
             cancel.IsEnabled = false;
             status.Text = "正在取消…";
             operation.Cancel();
+        }
+
+        private void ShowProgress(MergeProgress progress)
+        {
+            if (!busy || progress.OperationId != operationId) return;
+            counts.Text = string.Format("已处理 {0}/{1}     成功 {2}     跳过 {3}     剩余 {4}",
+                progress.ProcessedFiles, progress.TotalFiles, progress.SucceededFiles,
+                progress.SkippedFiles, progress.RemainingFiles);
+            counts.Visibility = Visibility.Visible;
+            if (progress.CurrentFileName != null && !operation.IsCancellationRequested)
+                status.Text = "正在合并 · " + progress.CurrentFileName;
         }
 
         private void SaveProgress(SaveStep step)
@@ -242,15 +255,18 @@ namespace MergeTxt
         {
             if (busy || folder == null) return;
             operation = new CancellationTokenSource();
+            int id = ++operationId;
+            counts.Visibility = Visibility.Collapsed;
             SetBusy(true);
             reveal.Visibility = Visibility.Collapsed;
             status.Foreground = (Brush)window.FindResource("Muted");
             status.Text = "正在读取文件列表…";
             var token = operation.Token;
             bool scanned = false;
+            Batch batch = null;
             try
             {
-                Batch batch = await Task.Run(() => merger.Scan(folder, token));
+                batch = await Task.Run(() => merger.Scan(folder, token));
                 token.ThrowIfCancellationRequested();
                 ShowList(batch, false);
                 scanned = true;
@@ -284,8 +300,9 @@ namespace MergeTxt
                 }
 
                 cancel.IsEnabled = true;
-                status.Text = "正在合并 " + batch.Files.Count + " 个文件…";
-                using (var pending = await Task.Run(() => merger.Prepare(batch, destination, token)))
+                ShowProgress(new MergeProgress(id, batch, batch.Files[0].Name));
+                using (var pending = await Task.Run(() => merger.Prepare(batch, destination, token,
+                    p => window.Dispatcher.Invoke(() => ShowProgress(p)), id)))
                 {
                     ShowList(batch, true);
                     token.ThrowIfCancellationRequested();
@@ -318,6 +335,7 @@ namespace MergeTxt
             }
             catch (OperationCanceledException)
             {
+                if (counts.Visibility == Visibility.Visible) ShowProgress(new MergeProgress(id, batch, null));
                 status.Text = scanned ? "已取消合并，未保存本次结果。" : "已取消扫描，可刷新后重试。";
             }
             catch (Exception ex)
@@ -327,6 +345,7 @@ namespace MergeTxt
                     ShowList(new Batch(), false);
                     Find<TextBlock>("EmptyText").Text = "无法读取文件夹，请重新选择";
                 }
+                if (counts.Visibility == Visibility.Visible) ShowProgress(new MergeProgress(id, batch, null));
                 status.Text = "操作未完成，请检查文件路径和访问权限。";
                 ShowError(ex);
             }
