@@ -15,7 +15,7 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("TXT 合并助手")]
 [assembly: AssemblyProduct("TXT 合并助手")]
-[assembly: AssemblyVersion("1.0.1.0")]
+[assembly: AssemblyVersion("1.1.0.0")]
 
 namespace MergeTxt
 {
