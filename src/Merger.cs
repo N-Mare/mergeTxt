@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Diagnostics;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -12,6 +13,7 @@ namespace MergeTxt
     {
         public string PathName { get; private set; }
         public string Name { get { return Path.GetFileName(PathName); } }
+        public long InputSize { get; set; }
         public int Number { get; set; }
         public string Format { get; set; }
         public string Error { get; set; }
@@ -29,6 +31,7 @@ namespace MergeTxt
     internal sealed class Batch
     {
         public readonly List<Entry> Files = new List<Entry>();
+        public long TotalBytes, FinishedBytes;
         public int Previous;
         public int Written;
         public bool HistorySaved;
@@ -103,29 +106,43 @@ namespace MergeTxt
         [DllImport("shlwapi.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
         private static extern int StrCmpLogicalW(string left, string right);
 
-        private static int CompareNames(string a, string b)
+        private static int CompareNames(FileInfo a, FileInfo b)
         {
-            int order = StrCmpLogicalW(Path.GetFileName(a), Path.GetFileName(b));
-            return order != 0 ? order : StringComparer.Ordinal.Compare(a, b);
+            int order = StrCmpLogicalW(a.Name, b.Name);
+            return order != 0 ? order : StringComparer.Ordinal.Compare(a.Name, b.Name);
         }
 
-        public Batch Scan(string folder, CancellationToken token)
+        public Batch Scan(string folder, CancellationToken token, Action<int> discovered = null)
         {
             var batch = new Batch();
             token.ThrowIfCancellationRequested();
-            var paths = new List<string>();
-            foreach (string path in Directory.EnumerateFiles(folder, "*", SearchOption.TopDirectoryOnly))
+            var paths = new List<FileInfo>();
+            var timer = Stopwatch.StartNew();
+            foreach (var file in new DirectoryInfo(folder).EnumerateFiles())
             {
                 token.ThrowIfCancellationRequested();
-                if (string.Equals(Path.GetExtension(path), ".txt", StringComparison.OrdinalIgnoreCase))
-                    paths.Add(path);
+                if (!string.Equals(file.Extension, ".txt", StringComparison.OrdinalIgnoreCase)) continue;
+                paths.Add(file);
+                if (discovered != null && timer.ElapsedMilliseconds >= 100)
+                {
+                    discovered(paths.Count);
+                    timer.Restart();
+                }
             }
+            if (discovered != null) discovered(paths.Count);
             paths.Sort(CompareNames);
-            foreach (string path in paths)
+            foreach (var file in paths)
             {
                 token.ThrowIfCancellationRequested();
-                if (history.IsUnchanged(path, token)) batch.Previous++;
-                else batch.Files.Add(new Entry(path, batch.Files.Count + 1));
+                if (history.IsUnchanged(file.FullName, token)) { batch.Previous++; continue; }
+                var entry = new Entry(file.FullName, batch.Files.Count + 1);
+                // Directory enumeration supplies the size without opening the file.
+                // A missing/inaccessible input will still be reported by Prepare.
+                try { entry.InputSize = file.Length; }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+                batch.TotalBytes += entry.InputSize;
+                batch.Files.Add(entry);
             }
             return batch;
         }
@@ -149,7 +166,7 @@ namespace MergeTxt
         }
 
         public PendingMerge Prepare(Batch batch, Destination target, CancellationToken token,
-            Action<MergeProgress> report = null, int operationId = 0)
+            Action<MergeProgress> report = null, int operationId = 0, int intervalMs = 0)
         {
             token.ThrowIfCancellationRequested();
             string output = target.PathName;
@@ -165,16 +182,17 @@ namespace MergeTxt
                     created = true;
                     string gap = "";
                     var buffer = new Buffers();
+                    var tracker = new MergeTracker(batch, operationId, report, intervalMs);
                     foreach (Entry file in batch.Files)
                     {
                         token.ThrowIfCancellationRequested();
-                        if (report != null) report(new MergeProgress(operationId, batch, file.Name));
+                        tracker.Begin(file);
                         token.ThrowIfCancellationRequested();
                         long start = dest.Position;
                         file.Number = batch.Written + 1;
                         try
                         {
-                            gap = Append(file, dest, gap, buffer, token);
+                            gap = Append(file, dest, gap, buffer, token, tracker);
                             batch.Written++;
                         }
                         catch (SourceProblem ex)
@@ -184,6 +202,7 @@ namespace MergeTxt
                             file.Error = ex.Message;
                             file.Number = 0;
                         }
+                        tracker.Finish();
                     }
                 }
                 token.ThrowIfCancellationRequested();
@@ -225,7 +244,7 @@ namespace MergeTxt
             dest.Position = start;
         }
 
-        private static string Append(Entry file, FileStream dest, string gap, Buffers buffer, CancellationToken token)
+        private static string Append(Entry file, FileStream dest, string gap, Buffers buffer, CancellationToken token, MergeTracker tracker)
         {
             using (var source = ReadSource(() => File.OpenRead(file.PathName)))
             {
@@ -239,7 +258,7 @@ namespace MergeTxt
                 {
                     try
                     {
-                        return CopyText(file, source, dest, encoding ?? Utf8, prefix, buffer, token);
+                        return CopyText(file, source, dest, encoding ?? Utf8, prefix, buffer, token, tracker);
                     }
                     catch (DecoderFallbackException)
                     {
@@ -247,7 +266,7 @@ namespace MergeTxt
                         // UTF-8 can fail far into a file. Discard the entire
                         // partial section, including its header, before retry.
                         Rewind(dest, start);
-                        return CopyText(file, source, dest, Chinese, prefix, buffer, token);
+                        return CopyText(file, source, dest, Chinese, prefix, buffer, token, tracker);
                     }
                 }
                 catch (DecoderFallbackException)
@@ -258,9 +277,9 @@ namespace MergeTxt
         }
 
         private static string CopyText(Entry file, FileStream source, FileStream dest, Encoding encoding,
-            string prefix, Buffers buffer, CancellationToken token)
+            string prefix, Buffers buffer, CancellationToken token, MergeTracker tracker)
         {
-            ReadSource(() => source.Seek(encoding.GetPreamble().Length, SeekOrigin.Begin));
+            long offset = ReadSource(() => source.Seek(encoding.GetPreamble().Length, SeekOrigin.Begin));
             // A section header already ends with one line break. Preserve
             // original line endings and add only the missing gap before the next file.
             int lineBreaks = 1;
@@ -273,6 +292,8 @@ namespace MergeTxt
                 {
                     token.ThrowIfCancellationRequested();
                     int bytes = ReadSource(() => source.Read(buffer.Bytes, 0, buffer.Bytes.Length));
+                    offset += bytes;
+                    tracker.Read(offset);
                     // Flush at EOF so a truncated multibyte character is reported.
                     int length = decoder.GetChars(buffer.Bytes, 0, bytes, buffer.Text, 0, bytes == 0);
                     for (int i = 0; i < length; i++)

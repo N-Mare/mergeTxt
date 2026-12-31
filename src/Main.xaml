@@ -1,6 +1,6 @@
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="TXT 合并助手" Width="704" Height="566" MinWidth="572" MinHeight="458"
+        Title="TXT 合并助手" Width="704" Height="596" MinWidth="572" MinHeight="458"
         WindowStartupLocation="CenterScreen" Background="#F6F8F8" Foreground="#162D30"
         FontFamily="Microsoft YaHei UI" FontSize="14" UseLayoutRounding="True"
         TextOptions.TextFormattingMode="Display" Language="zh-CN">
@@ -61,7 +61,7 @@
       <Setter Property="Height" Value="28"/>
     </Style>
   </Window.Resources>
-  <Grid Margin="26,23,26,21">
+  <Grid Margin="26,18,26,17">
     <Grid.RowDefinitions>
       <RowDefinition Height="Auto"/>
       <RowDefinition Height="Auto"/>
@@ -76,7 +76,7 @@
                    FontSize="13" Margin="0,4,0,0"/>
       </StackPanel>
     </StackPanel>
-    <DockPanel Grid.Row="1" Margin="0,22,0,18">
+    <DockPanel Grid.Row="1" Margin="0,15,0,10">
       <Button x:Name="Choose" DockPanel.Dock="Right" Width="136" Margin="10,0,0,0" AutomationProperties.Name="选择文件夹">
         <StackPanel Orientation="Horizontal">
           <Path Data="M1,14.5 V2.5 Q1,1 2.5,1 H7 L9.5,4 H16 Q17.5,4 17.5,5.5 V14.5 Q17.5,16 16,16 H2.5 Q1,16 1,14.5Z M1,7 H17"
@@ -113,19 +113,25 @@
                        Text="仅当前文件夹" TextTrimming="CharacterEllipsis"/>
           </DockPanel>
         </Border>
-        <StackPanel x:Name="Empty" Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Center">
-          <Canvas Width="124" Height="81" Margin="0,0,0,11">
-            <Ellipse Width="108" Height="9" Canvas.Left="8" Canvas.Top="71" Fill="#EAF2F0"/>
-            <Path Fill="#75BCA8" Data="M23,66 L17,25 Q16,19 22,19 H42 L51,27 H97 Q102,27 102,32 L99,68Z"/>
-            <Path Fill="#E7F6EF" Stroke="#9ECCBF" StrokeThickness="1.4" Data="M30,15 L72,5 L83,56 L42,67Z"/>
-            <Path Fill="White" Stroke="#96C9BA" StrokeThickness="1.4" Data="M49,4 L85,8 L94,20 L89,62 L43,56Z"/>
-            <Path Stroke="#75B7A4" StrokeThickness="2.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="M57,18 L76,20 M56,26 L84,29 M55,34 L80,37"/>
-            <Path Fill="#B4E5D2" Stroke="#5EA78F" StrokeThickness="1.5" Data="M23,67 L29,39 Q30,34 35,34 H103 Q108,34 107,39 L101,68 Q100,73 95,73 H29 Q22,73 23,67Z"/>
-            <Path Stroke="White" StrokeThickness="4" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="M56,52 H74"/>
-            <Path Stroke="#8BC8B4" StrokeThickness="2" Data="M10,45 H2 M12,36 L6,32 M110,19 H122 M116,13 V25"/>
-          </Canvas>
-          <TextBlock x:Name="EmptyText" HorizontalAlignment="Center" Text="选择文件夹后，在这里预览合并顺序" Foreground="{StaticResource Muted}"/>
-        </StackPanel>
+        <Grid x:Name="Empty" Grid.Row="1" VerticalAlignment="Center" Margin="4">
+          <Grid.RowDefinitions>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+          </Grid.RowDefinitions>
+          <Viewbox StretchDirection="DownOnly" MaxHeight="92">
+            <Canvas Width="124" Height="81" Margin="0,0,0,11">
+              <Ellipse Width="108" Height="9" Canvas.Left="8" Canvas.Top="71" Fill="#EAF2F0"/>
+              <Path Fill="#75BCA8" Data="M23,66 L17,25 Q16,19 22,19 H42 L51,27 H97 Q102,27 102,32 L99,68Z"/>
+              <Path Fill="#E7F6EF" Stroke="#9ECCBF" StrokeThickness="1.4" Data="M30,15 L72,5 L83,56 L42,67Z"/>
+              <Path Fill="White" Stroke="#96C9BA" StrokeThickness="1.4" Data="M49,4 L85,8 L94,20 L89,62 L43,56Z"/>
+              <Path Stroke="#75B7A4" StrokeThickness="2.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="M57,18 L76,20 M56,26 L84,29 M55,34 L80,37"/>
+              <Path Fill="#B4E5D2" Stroke="#5EA78F" StrokeThickness="1.5" Data="M23,67 L29,39 Q30,34 35,34 H103 Q108,34 107,39 L101,68 Q100,73 95,73 H29 Q22,73 23,67Z"/>
+              <Path Stroke="White" StrokeThickness="4" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="M56,52 H74"/>
+              <Path Stroke="#8BC8B4" StrokeThickness="2" Data="M10,45 H2 M12,36 L6,32 M110,19 H122 M116,13 V25"/>
+            </Canvas>
+          </Viewbox>
+          <TextBlock x:Name="EmptyText" Grid.Row="1" HorizontalAlignment="Center" Text="选择文件夹后，在这里预览合并顺序" Foreground="{StaticResource Muted}"/>
+        </Grid>
         <ListBox x:Name="Files" Grid.Row="1" Visibility="Collapsed" BorderThickness="0" Background="Transparent"
                  ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Auto"
                  VirtualizingStackPanel.VirtualizationMode="Recycling" AutomationProperties.Name="文件列表">
@@ -177,6 +183,14 @@
       </Grid>
     </Border>
     <StackPanel Grid.Row="3" Margin="0,14,0,0">
+      <DockPanel>
+        <TextBlock x:Name="Percentage" DockPanel.Dock="Right" FontSize="14" FontWeight="DemiBold"
+                   Foreground="{StaticResource Green}" Margin="12,0,0,0" Visibility="Collapsed"/>
+        <TextBlock x:Name="Status" Text="运行时选择保存位置，输出编码为 UTF-8。" Foreground="{StaticResource Muted}"
+                   FontSize="13" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+      </DockPanel>
+      <ProgressBar x:Name="Progress" Height="6" Margin="0,8,0,8" Visibility="Collapsed" IsIndeterminate="True"
+                   BorderThickness="0" Background="#DCE9E5" Foreground="{StaticResource Green}" AutomationProperties.Name="合并进度"/>
       <TextBlock x:Name="Counts" FontSize="13" Foreground="{StaticResource Muted}" Visibility="Collapsed"
                  Margin="0,0,0,7" TextWrapping="Wrap"/>
       <DockPanel>
@@ -197,13 +211,11 @@
         </Button>
         <Button x:Name="Cancel" DockPanel.Dock="Right" Content="取消" Width="88" Height="44"
                 Margin="0,0,10,0" Visibility="Collapsed" IsEnabled="False" AutomationProperties.Name="取消当前操作"/>
-        <StackPanel VerticalAlignment="Center" Margin="0,0,8,0">
-          <TextBlock x:Name="Status" Text="运行时选择保存位置，输出编码为 UTF-8。" Foreground="{StaticResource Muted}" FontSize="13" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+        <Grid VerticalAlignment="Center" Margin="0,0,8,0">
           <Button x:Name="Reveal" Style="{StaticResource Link}" HorizontalAlignment="Left" Margin="-6,0,0,-3" Visibility="Collapsed">
             <TextBlock x:Name="Result" MaxWidth="345" TextTrimming="CharacterEllipsis"/>
           </Button>
-          <ProgressBar x:Name="Progress" Height="3" Margin="0,9,16,0" Visibility="Collapsed" IsIndeterminate="True" Foreground="{StaticResource Green}"/>
-        </StackPanel>
+        </Grid>
       </DockPanel>
     </StackPanel>
   </Grid>

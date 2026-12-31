@@ -23,7 +23,9 @@ namespace MergeTxt
     {
         private readonly Window window;
         private readonly Button choose, run, refresh, reveal, cancel;
-        private readonly TextBlock status, sample, counts;
+        private readonly TextBlock status, sample, counts, percentage;
+        private readonly ProgressBar bar;
+        private Batch publishing;
         private int operationId;
         private readonly ListBox list;
         private readonly Merger merger;
@@ -73,6 +75,8 @@ namespace MergeTxt
             refresh = Find<Button>("Refresh");
             reveal = Find<Button>("Reveal");
             status = Find<TextBlock>("Status");
+            percentage = Find<TextBlock>("Percentage");
+            bar = Find<ProgressBar>("Progress");
             counts = Find<TextBlock>("Counts");
             sample = Find<TextBlock>("Sample");
             list = Find<ListBox>("Files");
@@ -150,20 +154,38 @@ namespace MergeTxt
                 progress.ProcessedFiles, progress.TotalFiles, progress.SucceededFiles,
                 progress.SkippedFiles, progress.RemainingFiles);
             counts.Visibility = Visibility.Visible;
-            if (progress.CurrentFileName != null && !operation.IsCancellationRequested)
-                status.Text = "正在合并 · " + progress.CurrentFileName;
+            bar.IsIndeterminate = false;
+            bar.Value = Math.Max(bar.Value, progress.Percentage);
+            percentage.Text = bar.Value + "%";
+            percentage.Visibility = Visibility.Visible;
+            if (operation.IsCancellationRequested) return;
+            switch (progress.Stage)
+            {
+                case MergeStage.Reading:
+                    if (progress.CurrentFileName != null) status.Text = "正在合并 · " + progress.CurrentFileName;
+                    break;
+                case MergeStage.Verifying: status.Text = "正在校验结果…"; break;
+                case MergeStage.Waiting: status.Text = "正在等待其他程序完成保存…"; break;
+                case MergeStage.Saving: status.Text = "正在保存结果…"; break;
+            }
         }
 
         private void SaveProgress(SaveStep step)
         {
-            if (step != SaveStep.Committing) return;
-            // Synchronize with the UI before the final token check and filesystem call.
+            if (publishing == null) return; // During scan and destination selection keep the current status.
+            // Synchronous delivery prevents stale progress and orders cancellation before the move.
             window.Dispatcher.Invoke(() =>
             {
                 if (operation.IsCancellationRequested) return;
-                committing = true;
-                cancel.IsEnabled = false;
-                status.Text = "正在保存结果…";
+                var stage = MergeStage.Verifying;
+                if (step == SaveStep.Waiting) stage = MergeStage.Waiting;
+                if (step == SaveStep.Committing)
+                {
+                    committing = true;
+                    cancel.IsEnabled = false;
+                    stage = MergeStage.Saving;
+                }
+                ShowProgress(new MergeProgress(operationId, publishing, null, stage));
             });
         }
 
@@ -175,7 +197,15 @@ namespace MergeTxt
             cancel.IsEnabled = value;
             choose.IsEnabled = refresh.IsEnabled = !value;
             run.IsEnabled = !value && hasFiles;
-            Find<ProgressBar>("Progress").Visibility = value ? Visibility.Visible : Visibility.Collapsed;
+            if (value)
+            {
+                bar.Visibility = Visibility.Visible;
+                bar.Value = 0;
+                bar.IsIndeterminate = true;
+                percentage.Visibility = Visibility.Collapsed;
+                percentage.Text = "";
+            }
+            else if (bar.IsIndeterminate) bar.Visibility = Visibility.Collapsed;
         }
 
         private void Preview(Entry entry)
@@ -191,7 +221,7 @@ namespace MergeTxt
             Find<TextBlock>("Count").Text = batch.Files.Count.ToString();
             Find<TextBlock>("Scope").Text = batch.Previous == 0 ? "仅当前文件夹" :
                 "仅当前文件夹 · 已排除 " + batch.Previous + " 个旧结果";
-            Find<StackPanel>("Empty").Visibility = hasFiles ? Visibility.Collapsed : Visibility.Visible;
+            Find<Grid>("Empty").Visibility = hasFiles ? Visibility.Collapsed : Visibility.Visible;
             Find<TextBlock>("EmptyText").Text = batch.Previous > 0 ? "除旧结果外，没有找到其他 TXT 文件" : "当前文件夹中没有 TXT 文件";
             list.Visibility = hasFiles ? Visibility.Visible : Visibility.Collapsed;
             // Take a snapshot for the preview. The worker updates the original entries.
@@ -266,7 +296,12 @@ namespace MergeTxt
             Batch batch = null;
             try
             {
-                batch = await Task.Run(() => merger.Scan(folder, token));
+                batch = await Task.Run(() => merger.Scan(folder, token, count =>
+                    window.Dispatcher.Invoke(() =>
+                    {
+                        if (!token.IsCancellationRequested && id == operationId)
+                            status.Text = "正在扫描 · 已发现 " + count + " 个 TXT 文件";
+                    })));
                 token.ThrowIfCancellationRequested();
                 ShowList(batch, false);
                 scanned = true;
@@ -302,7 +337,7 @@ namespace MergeTxt
                 cancel.IsEnabled = true;
                 ShowProgress(new MergeProgress(id, batch, batch.Files[0].Name));
                 using (var pending = await Task.Run(() => merger.Prepare(batch, destination, token,
-                    p => window.Dispatcher.Invoke(() => ShowProgress(p)), id)))
+                    p => window.Dispatcher.Invoke(() => ShowProgress(p)), id, 100)))
                 {
                     ShowList(batch, true);
                     token.ThrowIfCancellationRequested();
@@ -315,7 +350,8 @@ namespace MergeTxt
                         return;
                     }
                     cancel.IsEnabled = true;
-                    status.Text = "正在校验结果…";
+                    publishing = batch;
+                    ShowProgress(new MergeProgress(id, batch, null, MergeStage.Verifying));
                     await Task.Run(() => pending.Commit(token, partialApproved));
                 }
                 status.Text = string.Format("成功合并 {0} 个文件，跳过 {1} 个。", batch.Written, batch.Skipped);
@@ -325,6 +361,7 @@ namespace MergeTxt
                     status.Text = "全部 " + batch.Skipped + " 个文件均已跳过，未写入结果。";
                     return;
                 }
+                ShowProgress(new MergeProgress(id, batch, null, MergeStage.Completed));
                 if (batch.Skipped > 0) status.Text += " 问题文件已置顶。";
                 Find<TextBlock>("Result").Text = "打开所在文件夹 · " + Path.GetFileName(result);
                 reveal.ToolTip = result;
@@ -351,6 +388,7 @@ namespace MergeTxt
             }
             finally
             {
+                publishing = null;
                 operation.Dispose();
                 operation = null;
                 SetBusy(false);

@@ -52,6 +52,7 @@ namespace MergeTxt
         {
             using (var sha = SHA256.Create())
             {
+                bool first = true;
                 var bytes = new byte[65536];
                 while (true)
                 {
@@ -59,7 +60,8 @@ namespace MergeTxt
                     int read = stream.Read(bytes, 0, bytes.Length);
                     if (read == 0) break;
                     sha.TransformBlock(bytes, 0, read, bytes, 0);
-                    if (progress != null) progress(SaveStep.Hashing);
+                    if (first && progress != null) progress(SaveStep.Hashing);
+                    first = false;
                 }
                 sha.TransformFinalBlock(bytes, 0, 0);
                 token.ThrowIfCancellationRequested();

@@ -48,6 +48,7 @@ internal static class MergerTests
             PartialReplacement(root);
             Cancellation(root);
             ProgressCounts(root);
+            ProgressBytes(root);
             ConcurrentSave(false);
             ConcurrentSave(true);
             ChangedDestination(root);
@@ -363,6 +364,48 @@ internal static class MergerTests
             Check(!File.Exists(fresh) && Directory.GetFiles(root, ".merge-*.tmp").Length == 0,
                 "Cancelled creation leaves no result or temporary file");
         }
+    }
+
+    private static void ProgressBytes(string root)
+    {
+        string folder = Directory.CreateDirectory(Path.Combine(root, "weights")).FullName;
+        string first = Path.Combine(folder, "1.txt");
+        string second = Path.Combine(folder, "2.txt");
+        string third = Path.Combine(folder, "3.txt");
+        var merger = new Merger(new OutputHistory(Path.Combine(root, "weights-history")));
+        var output = merger.CheckDestination(Path.Combine(root, "weights.txt"));
+        var progress = new System.Collections.Generic.List<MergeProgress>();
+        File.WriteAllText(first, new string('a', 1024), Utf8);
+        File.WriteAllText(second, new string('b', 1024 * 1024 - 1026) + "中", Encoding.GetEncoding(54936));
+        var batch = merger.Scan(folder, Token);
+        using (merger.Prepare(batch, output, Token, progress.Add)) { }
+        Check(progress[1].CurrentFileName == "2.txt" && progress[1].ProcessedBytes == 1024 &&
+            progress[1].Percentage == 0, "Small first file is below 1% of total input");
+        Check(progress.Select(p => p.Percentage).Distinct().Count() > 20 &&
+            progress.Any(p => p.ProcessedFiles == 1 && p.Percentage == 50), "Large input advances within one file");
+        Check(progress.Zip(progress.Skip(1), (a, b) => a.ProcessedBytes <= b.ProcessedBytes &&
+            a.Percentage <= b.Percentage).All(ok => ok) && progress.All(p => p.Percentage < 100) &&
+            progress.Last().ProcessedBytes == 1048576 && batch.Written == 2 &&
+            batch.Files[1].Format == "GB18030", "Late decoder fallback is monotonic, bounded and counted once");
+
+        File.WriteAllText(first, "");
+        File.WriteAllText(second, "");
+        progress.Clear();
+        using (merger.Prepare(merger.Scan(folder, Token), output, Token, progress.Add)) { }
+        Check(progress[1].Percentage == 50 && progress.Last().Percentage < 100, "Empty inputs use count progress");
+
+        File.WriteAllBytes(first, new byte[1024]);
+        File.WriteAllText(third, new string('x', 1024));
+        progress.Clear();
+        using (merger.Prepare(merger.Scan(folder, Token), output, Token, progress.Add)) { }
+        Check(progress[1].SkippedFiles == 1 && progress[1].Percentage == 50 &&
+            progress.Last().ProcessedBytes == 2048, "A skipped file consumes its remaining weight");
+
+        progress.Clear();
+        File.WriteAllText(third, new string('x', 1024 * 1024));
+        using (merger.Prepare(merger.Scan(folder, Token), output, Token, progress.Add, 12, 60000)) { }
+        Check(progress.Count == 2 && progress.Last().ProcessedFiles == 3 && progress.All(p => p.OperationId == 12),
+            "Throttling retains the first and last snapshots");
     }
 
     private static void ProgressCounts(string root)

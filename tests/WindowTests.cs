@@ -48,6 +48,9 @@ internal static class WindowTests
             var run = (Button)view.FindName("Run");
             var status = (TextBlock)view.FindName("Status");
             var list = (ListBox)view.FindName("Files");
+            var percentage = (TextBlock)view.FindName("Percentage");
+            var bar = (ProgressBar)view.FindName("Progress");
+            check(percentage != null, "Progress includes a percentage");
             var counts = (TextBlock)view.FindName("Counts");
             check(counts != null, "Progress shows file counts");
             // Observe transitions synchronously, even if the worker completes before the next dispatcher turn.
@@ -71,7 +74,7 @@ internal static class WindowTests
                     }
                     if (status.Text.StartsWith("正在保存结果"))
                     {
-                        sawCommit = !cancel.IsEnabled;
+                        sawCommit = !cancel.IsEnabled && percentage.Text != "100%" && bar.Value < 100;
                         Click(cancel);
                     }
                 });
@@ -86,6 +89,7 @@ internal static class WindowTests
             {
                 Click(run);
                 WaitFor(() => choose.IsEnabled);
+                if (percentage.Text == "100%" || bar.Value >= 100) throw new Exception("Early completion");
                 check(counts.Text.Contains("0/1") && counts.Text.Contains("剩余 1"), "Cancelled counts " + i);
                 check(run.IsEnabled && list.Items.Count == 1 && status.Text.Contains("已取消合并") &&
                     !File.Exists(output) && Directory.GetFiles(root, ".merge-*.tmp").Length == 0,
@@ -96,6 +100,7 @@ internal static class WindowTests
             WaitFor(() => choose.IsEnabled);
             check(counts.Text.Contains("1/1") && counts.Text.Contains("成功 1") && counts.Text.Contains("剩余 0"),
                 "Final window counts");
+            check(percentage.Text == "100%" && !bar.IsIndeterminate && bar.Value == 100, "Only successful save reaches 100%");
             check(sawCommit && attempts == 10, "Final commit disables and ignores cancel");
             check(run.IsEnabled && File.Exists(output) && status.Text.Contains("成功合并") &&
                 cancel.Visibility == Visibility.Collapsed, "Retry saves after ten cancellations");
