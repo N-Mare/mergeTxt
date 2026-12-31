@@ -51,7 +51,7 @@ $testExe = "$tempBase.exe"
 Push-Location -LiteralPath $PSScriptRoot
 try {
     if ($Test -or $TestOnly) {
-        & "$net\csc.exe" /nologo /target:exe /out:$testExe /codepage:65001 src\Merger.cs src\OutputHistory.cs tests\MergerTests.cs
+        & "$net\csc.exe" /nologo /target:exe /optimize+ /out:$testExe /codepage:65001 src\Merger.cs src\OutputHistory.cs tests\MergerTests.cs
         if ($LASTEXITCODE -ne 0) { throw 'Test compilation failed' }
         & $testExe
         if ($LASTEXITCODE -ne 0) { throw 'Tests failed' }
@@ -60,7 +60,7 @@ try {
     Write-MergeTxtIcon $icon
     $refs = 'WPF\PresentationCore.dll','WPF\PresentationFramework.dll','WPF\WindowsBase.dll','System.Xaml.dll'
     $references = $refs | ForEach-Object { '/r:' + (Join-Path $net $_) }
-    $candidate = Join-Path $PSScriptRoot 'artifacts\v1.0.1\MergeTxt.exe'
+    $candidate = Join-Path $PSScriptRoot 'artifacts\v1.1.0\MergeTxt.exe'
     [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($candidate)) | Out-Null
     & "$net\csc.exe" /nologo /target:winexe /platform:anycpu /optimize+ /codepage:65001 /out:$candidate /win32icon:$icon /resource:src\Main.xaml,Main.xaml @references src\*.cs
     if ($LASTEXITCODE -ne 0) { throw 'Build failed' }

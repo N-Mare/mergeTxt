@@ -51,6 +51,11 @@ internal static class MergerTests
             ChangedDestination(root);
             OutputFailures(root);
             LargeFile(root);
+            if (Environment.GetEnvironmentVariable("MERGETXT_BENCHMARK") == "1")
+            {
+                Benchmark(root, "small", 1000, 1);
+                Benchmark(root, "large", 1, 256 * 1024);
+            }
             Console.WriteLine("Passed {0} checks.", checks);
             return 0;
         }
@@ -210,6 +215,41 @@ internal static class MergerTests
         catch (IOException ex) { failed = (ex.HResult & 0xffff) == 112; }
         Check(failed && File.ReadAllBytes(output).SequenceEqual(original) && history.IsUnchanged(output) &&
             Directory.GetFiles(root, ".merge-*.tmp").Length == 0, "Disk full during flush aborts without losing the old file");
+    }
+
+    // Opt-in, on the same test entry point. Exclude fixture creation and verification.
+    private static void Benchmark(string root, string name, int count, int kib)
+    {
+        string folder = Directory.CreateDirectory(Path.Combine(root, "perf-" + name)).FullName;
+        string block = new string('s', 1022) + "\r\n";
+        for (int i = 0; i < count; i++)
+            using (var writer = new StreamWriter(Path.Combine(folder, i + ".txt"), false, Utf8))
+                for (int n = 0; n < kib; n++) writer.Write(block);
+
+        var history = new OutputHistory(Path.Combine(root, "bench-history"));
+        var merger = new Merger(history);
+        for (int round = 1; round <= 3; round++)
+        {
+            string output = Path.Combine(root, name + round + ".txt");
+            var watch = Stopwatch.StartNew();
+            var batch = merger.Scan(folder, Token);
+            var target = merger.CheckDestination(output);
+            long scan = watch.ElapsedMilliseconds;
+            long prepared;
+            using (var pending = merger.Prepare(batch, target, Token))
+            {
+                prepared = watch.ElapsedMilliseconds;
+                pending.Commit(Token);
+            }
+            watch.Stop();
+            long total = watch.ElapsedMilliseconds;
+            using (var process = Process.GetCurrentProcess())
+                Console.WriteLine("PERF {0} round={1} scan={2} prepare={3} commit={4} total={5} ms peak={6} KiB",
+                    name, round, scan, prepared - scan, total - prepared, total, process.PeakWorkingSet64 / 1024);
+            Check(batch.Written == count && batch.HistorySaved && history.IsUnchanged(output) &&
+                new FileInfo(output).Length > count * (long)kib * 1024, "Benchmark verified: " + name + " " + round);
+            File.Delete(output);
+        }
     }
 
     private static void LargeFile(string root)
