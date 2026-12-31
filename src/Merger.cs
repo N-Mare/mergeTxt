@@ -277,6 +277,20 @@ namespace MergeTxt
             }
         }
 
+        // Only the final two line breaks affect the gap. A CRLF can span two decoded blocks.
+        private static int TrailingBreaks(char[] text, int length, int prior, char previous)
+        {
+            int count = 0;
+            for (int i = length - 1; i >= 0; i--)
+            {
+                char c = text[i];
+                if (c != '\r' && c != '\n') return count;
+                if (c == '\n' && (i == 0 ? previous : text[i - 1]) == '\r') continue;
+                if (++count == 2) return 2;
+            }
+            return Math.Min(2, prior + count);
+        }
+
         private static string CopyText(Entry file, FileStream source, FileStream dest, Encoding encoding,
             string prefix, Buffers buffer, CancellationToken token, MergeTracker tracker)
         {
@@ -286,9 +300,16 @@ namespace MergeTxt
             int lineBreaks = 1;
             char previous = '\n';
             var decoder = encoding.GetDecoder();
-            using (var writer = new StreamWriter(dest, new UTF8Encoding(false), 16384, true))
+            // Strictly validate every block. A valid UTF-8 body is already in output encoding.
+            bool direct = encoding.CodePage == Encoding.UTF8.CodePage;
+            using (var writer = direct ? null : new StreamWriter(dest, new UTF8Encoding(false), 16384, true))
             {
-                writer.Write(prefix);
+                if (direct)
+                {
+                    byte[] header = Utf8.GetBytes(prefix);
+                    dest.Write(header, 0, header.Length);
+                }
+                else writer.Write(prefix);
                 while (true)
                 {
                     token.ThrowIfCancellationRequested();
@@ -297,18 +318,16 @@ namespace MergeTxt
                     tracker.Read(offset);
                     // Flush at EOF so a truncated multibyte character is reported.
                     int length = decoder.GetChars(buffer.Bytes, 0, bytes, buffer.Text, 0, bytes == 0);
+                    char[] text = buffer.Text;
                     for (int i = 0; i < length; i++)
+                        if (text[i] == '\0') throw new SourceProblem("含有空字符，可能是二进制文件");
+                    if (length > 0)
                     {
-                        char c = buffer.Text[i];
-                        if (c == '\0') throw new SourceProblem("含有空字符，可能是二进制文件");
-                        if (c == '\r' || c == '\n')
-                        {
-                            if (c != '\n' || previous != '\r') lineBreaks++;
-                        }
-                        else lineBreaks = 0;
-                        previous = c;
+                        lineBreaks = TrailingBreaks(text, length, lineBreaks, previous);
+                        previous = text[length - 1];
                     }
-                    writer.Write(buffer.Text, 0, length);
+                    if (direct) dest.Write(buffer.Bytes, 0, bytes);
+                    else writer.Write(text, 0, length);
                     if (bytes == 0) break;
                 }
             }

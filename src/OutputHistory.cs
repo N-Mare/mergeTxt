@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
@@ -122,11 +123,17 @@ namespace MergeTxt
             return Inspect(file, token, out digest) == HistoryState.Unchanged ? digest : null;
         }
 
+        // File.Exists masks access errors. Only an explicit "file not found" is a cheap miss.
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern uint GetFileAttributesW(string path);
+
         private HistoryState Inspect(string file, CancellationToken token, out string expected)
         {
             token.ThrowIfCancellationRequested();
             expected = null;
             string path = RecordPath(file);
+            if (GetFileAttributesW(path) == uint.MaxValue && Marshal.GetLastWin32Error() == 2)
+                return HistoryState.Missing;
             try
             {
                 using (var stream = File.OpenRead(path))
