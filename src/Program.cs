@@ -377,13 +377,15 @@ namespace MergeTxt
             }
             catch (Exception ex)
             {
+                bool historyError = ex is HistoryException;
                 if (!scanned)
                 {
                     ShowList(new Batch(), false);
-                    Find<TextBlock>("EmptyText").Text = "无法读取文件夹，请重新选择";
+                    Find<TextBlock>("EmptyText").Text = historyError ? "历史记录异常，已停止扫描" : "无法读取文件夹，请重新选择";
                 }
                 if (counts.Visibility == Visibility.Visible) ShowProgress(new MergeProgress(id, batch, null));
-                status.Text = "操作未完成，请检查文件路径和访问权限。";
+                status.Text = historyError ? "未保存结果。请检查历史记录，恢复后按 F5 刷新。" :
+                    "操作未完成，请检查文件路径和访问权限。";
                 ShowError(ex);
             }
             finally

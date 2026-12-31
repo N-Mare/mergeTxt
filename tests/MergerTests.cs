@@ -52,6 +52,7 @@ internal static class MergerTests
             ConcurrentSave(false);
             ConcurrentSave(true);
             ChangedDestination(root);
+            HistoryProtection(root);
             OutputFailures(root);
             LargeFile(root);
             WindowTests.Run(root, Check);
@@ -147,6 +148,60 @@ internal static class MergerTests
         finally { Directory.Delete(root, true); }
     }
 
+    private static void HistoryRefused(Action action, HistoryState state, string reason)
+    {
+        try { action(); }
+        catch (HistoryException e)
+        {
+            Check(e.State == state && e.Message.Contains("F5"), reason);
+            return;
+        }
+        throw new Exception(reason);
+    }
+
+    private static void HistoryProtection(string root)
+    {
+        string input = Directory.CreateDirectory(Path.Combine(root, "history-source")).FullName;
+        string records = Path.Combine(root, "history-state");
+        string output = Path.Combine(input, "merged.txt");
+        var merger = new Merger(new OutputHistory(records));
+        File.WriteAllText(Path.Combine(input, "source.txt"), "text");
+        Write(merger, merger.Scan(input, Token), output, Token);
+        var approved = merger.CheckDestination(output);
+        var original = File.ReadAllBytes(output);
+        string record = Directory.GetFiles(records).Single();
+        string good = File.ReadAllText(record);
+        var batch = merger.Scan(input, Token);
+        using (var pending = merger.Prepare(batch, approved, Token))
+        {
+            File.WriteAllText(record, "broken");
+            HistoryRefused(() => merger.Scan(input, Token), HistoryState.Damaged, "Corrupt history cannot silently enter the input list");
+            Refused(() => merger.CheckDestination(output), "Corrupt record blocks replacement");
+            Refused(() => pending.Commit(Token), "Corrupt record after approval stops commit");
+        }
+        Check(File.ReadAllBytes(output).SequenceEqual(original) && !Directory.GetFiles(input, "*.tmp").Any(),
+            "Damaged history preserves output and cleans staging file");
+        File.WriteAllText(record, good);
+        using (File.Open(record, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            HistoryRefused(() => merger.Scan(input, Token), HistoryState.Unreadable, "Locked record stops scan");
+            Refused(() => merger.CheckDestination(output), "Locked record blocks replacement");
+        }
+        using (File.Open(output, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            Refused(() => merger.Scan(input, Token), "Cannot read a recorded result: request a rescan");
+        Check(merger.Scan(input, Token).Previous == 1 && merger.CheckDestination(output).Replace,
+            "Restoring access restores recognition");
+        File.Delete(record);
+        Check(merger.Scan(input, Token).Files.Count == 2, "A deleted record cannot identify prior output");
+        Refused(() => merger.CheckDestination(output), "No history never permits replacement");
+        string blocked = Path.Combine(root, "blocked-history");
+        File.WriteAllText(blocked, "not a directory");
+        var unavailable = new Merger(new OutputHistory(blocked));
+        HistoryRefused(() => unavailable.Scan(input, Token), HistoryState.Unavailable, "History directory unavailable blocks silent merge");
+        var invalidParent = new Merger(new OutputHistory(Path.Combine(blocked, "outputs")));
+        HistoryRefused(() => invalidParent.Scan(input, Token), HistoryState.Unavailable, "Blocked history parent is not first use");
+    }
+
     private static void ChangedDestination(string root)
     {
         string folder = Directory.CreateDirectory(Path.Combine(root, "conflicts")).FullName;
@@ -176,9 +231,10 @@ internal static class MergerTests
         Check(retry.Wait(5000) && history.IsUnchanged(output), "Release target after failed validation");
 
         string blocked = Path.Combine(root, "not-a-directory");
-        File.WriteAllText(blocked, "blocked");
         var unavailable = new Merger(new OutputHistory(blocked));
         var batch = unavailable.Scan(folder, Token);
+        // Make the history directory unavailable after the successful scan.
+        File.WriteAllText(blocked, "blocked");
         string fresh = Path.Combine(root, "no-record.txt");
         Write(unavailable, batch, fresh, Token);
         Check(!batch.HistorySaved && File.ReadAllText(fresh).EndsWith("replacement"),

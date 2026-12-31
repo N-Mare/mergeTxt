@@ -130,11 +130,12 @@ namespace MergeTxt
                 }
             }
             if (discovered != null) discovered(paths.Count);
+            bool hasHistory = history.CheckDirectory();
             paths.Sort(CompareNames);
             foreach (var file in paths)
             {
                 token.ThrowIfCancellationRequested();
-                if (history.IsUnchanged(file.FullName, token)) { batch.Previous++; continue; }
+                if (hasHistory && history.IsUnchanged(file.FullName, token)) { batch.Previous++; continue; }
                 var entry = new Entry(file.FullName, batch.Files.Count + 1);
                 // Directory enumeration supplies the size without opening the file.
                 // A missing/inaccessible input will still be reported by Prepare.

@@ -20,6 +20,18 @@ namespace MergeTxt
         }
     }
 
+    internal enum HistoryState { Missing, Unchanged, Edited, Damaged, Unreadable, Unavailable }
+
+    internal sealed class HistoryException : IOException
+    {
+        public readonly HistoryState State;
+        public HistoryException(HistoryState state, string message)
+            : base(message + "\n为避免重复合并或误覆盖，请检查记录、文件占用和访问权限，恢复后按 F5 刷新。")
+        {
+            State = state;
+        }
+    }
+
     internal enum SaveStep { Hashing, Waiting, Committing }
 
     // Only the path digest and content digest are persisted. A name alone
@@ -69,24 +81,89 @@ namespace MergeTxt
             }
         }
 
+        private HistoryException Unavailable()
+        {
+            return new HistoryException(HistoryState.Unavailable, "无法访问历史记录目录，历史保护暂不可用。\n" + directory);
+        }
+
+        // A missing directory is normal on first use. File.Exists alone hides access errors.
+        public bool CheckDirectory()
+        {
+            var current = new DirectoryInfo(directory);
+            bool missing = false;
+            while (current != null)
+            {
+                try
+                {
+                    if ((File.GetAttributes(current.FullName) & FileAttributes.Directory) == 0) throw Unavailable();
+                    if (missing) return false;
+                    using (var entries = Directory.EnumerateFileSystemEntries(directory).GetEnumerator())
+                        entries.MoveNext();
+                    return true;
+                }
+                catch (FileNotFoundException) { missing = true; }
+                catch (DirectoryNotFoundException) { missing = true; }
+                catch (IOException) { throw Unavailable(); }
+                catch (UnauthorizedAccessException) { throw Unavailable(); }
+                current = current.Parent;
+            }
+            throw Unavailable();
+        }
+
         public bool IsUnchanged(string file, CancellationToken token = default(CancellationToken))
         {
-            return KnownDigest(file, token) != null;
+            string digest;
+            return Inspect(file, token, out digest) == HistoryState.Unchanged;
         }
 
         public string KnownDigest(string file, CancellationToken token)
         {
+            string digest;
+            return Inspect(file, token, out digest) == HistoryState.Unchanged ? digest : null;
+        }
+
+        private HistoryState Inspect(string file, CancellationToken token, out string expected)
+        {
             token.ThrowIfCancellationRequested();
+            expected = null;
+            string path = RecordPath(file);
             try
             {
-                string record = RecordPath(file);
-                if (!File.Exists(record)) return null;
-                string expected = File.ReadAllText(record);
-                using (var stream = File.OpenRead(file))
-                    return expected == Digest(stream, token) ? expected : null;
+                using (var stream = File.OpenRead(path))
+                {
+                    // Bound the read even for a damaged or accidentally replaced record.
+                    if (stream.Length > 128) throw new FormatException();
+                    using (var reader = new StreamReader(stream, Encoding.UTF8))
+                        expected = reader.ReadToEnd();
+                }
+                byte[] bytes = Convert.FromBase64String(expected);
+                if (bytes.Length != 32 || Convert.ToBase64String(bytes) != expected) throw new FormatException();
             }
-            catch (IOException) { return null; }
-            catch (UnauthorizedAccessException) { return null; }
+            catch (FileNotFoundException) { return HistoryState.Missing; }
+            catch (DirectoryNotFoundException)
+            {
+                if (!CheckDirectory()) return HistoryState.Missing;
+                throw Unavailable();
+            }
+            catch (FormatException)
+            {
+                throw new HistoryException(HistoryState.Damaged, "历史记录已损坏，无法确认文件来源。\n" + file + "\n" + path);
+            }
+            catch (IOException) { throw Unreadable(file); }
+            catch (UnauthorizedAccessException) { throw Unreadable(file); }
+
+            try
+            {
+                using (var stream = File.OpenRead(file))
+                    return expected == Digest(stream, token) ? HistoryState.Unchanged : HistoryState.Edited;
+            }
+            catch (IOException) { throw Unreadable(file); }
+            catch (UnauthorizedAccessException) { throw Unreadable(file); }
+        }
+
+        private static HistoryException Unreadable(string file)
+        {
+            return new HistoryException(HistoryState.Unreadable, "无法读取历史记录或校验已记录的文件。\n" + file);
         }
 
         private bool Remember(string file, string digest)
